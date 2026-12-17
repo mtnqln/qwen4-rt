@@ -2,7 +2,7 @@ import torch
 import torch.nn.functional as F
 
 
-def rmsnorm(x:torch.Tensor,weight:torch.Tensor,eps:float,)->torch.Tensor:
+def rmsnorm(x:torch.Tensor,weight:torch.Tensor,eps:float)->torch.Tensor:
     x32=x.float()
     output = x32*torch.rsqrt(x32.pow(2).mean(dim=-1,keepdim=True)+eps)
 

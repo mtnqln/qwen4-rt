@@ -28,7 +28,7 @@ def hf_gdn():
 
 def test_rmsnorm_gated():
     d = cfg.linear_value_head_dim
-    ref = Qwen4MoeTextRMSNormGated(d, eps=cfg.rms_norm_eps)
+    ref = Qwen4MoeTextRMSNormGated(d, eps=cfg.rms_norm_eps, activation=cfg.output_gate_type)
     ref.weight.data = w[P + "norm.weight"]
     x, z = torch.randn(2, 5, 32, d), torch.randn(2, 5, 32, d)
     out = rmsnorm_gated(x, w[P + "norm.weight"], z, eps=cfg.rms_norm_eps)

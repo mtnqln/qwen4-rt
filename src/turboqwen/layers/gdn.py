@@ -7,12 +7,15 @@ from transformers.utils.import_utils import is_torchdynamo_exporting
 from turboqwen.layers.norm import rmsnorm_gated
 
 
-def gated_deltanet(x: torch.Tensor, weights:dict,P:str,config,state=None):
+def gated_deltanet(x: torch.Tensor, weights:dict,P:str,config, state=None):
     # x is [Batch, seq_len, hidden]
     batch_size, seq_len, _ = x.shape
 
     key_dim = config.linear_key_head_dim * config.linear_num_key_heads
     value_dim = config.linear_value_head_dim * config.linear_num_value_heads
+
+    # conv_state for the convolution when decode, last_recurrent_state is S[r] from the GDN
+    conv_state, last_recurrent_state = state if state else (None, None)
 
     # [Batch, seq_len, query_dim+key_dim+value_dim]
     mixed_qkv = in_proj_(x, weights[P+'in_proj_qkv.weight'])
@@ -25,8 +28,8 @@ def gated_deltanet(x: torch.Tensor, weights:dict,P:str,config,state=None):
     b = in_proj_(x, weights[P+'in_proj_b.weight'])
     a = in_proj_(x, weights[P+'in_proj_a.weight'])
 
-    # [Batch, seq_len, hidden]
-    mixed_qkv = conv1d(mixed_qkv, weights[P+'conv1d.weight'])
+    # [Batch, seq_len, query_dim+key_dim+value_dim]
+    mixed_qkv, conv_state = conv1d(mixed_qkv, weights[P+'conv1d.weight'], conv_state)
 
     # each is [Batch, seq_len, query/key_dim=2048] or [Batch, seq_len, value_dim=4096]
     query, key, value = torch.split(
@@ -48,9 +51,10 @@ def gated_deltanet(x: torch.Tensor, weights:dict,P:str,config,state=None):
     decay= -weights[P+"A_log"].float().exp() * F.softplus(a.float() + weights[P+"dt_bias"])
 
     cache=None
-    recurrent_state = state # Cache
+    recurrent_state = last_recurrent_state # Cache
 
     if recurrent_state is not None and seq_len ==1: # decode
+        # [B,seq_len,num_heads,head_dim] ; [B,seq_len,num_heads,head_dim]
         core_attn_out, last_recurrent_state = torch_recurrent_gated_delta_rule(
             query,
             key,
@@ -58,12 +62,11 @@ def gated_deltanet(x: torch.Tensor, weights:dict,P:str,config,state=None):
             decay=decay,
             beta=beta,
             initial_state=recurrent_state,
-            output_final_state=cache is not None,
+            output_final_state=True,
         )
     else: # prefill + decode
 
-        all_outputs = []
-        # First, perform the fast chunked computation
+        # Perform chunked computation
         core_attn_out, last_recurrent_state = torch_chunk_gated_delta_rule(
             query,
             key,
@@ -71,60 +74,35 @@ def gated_deltanet(x: torch.Tensor, weights:dict,P:str,config,state=None):
             decay=decay,
             beta=beta,
             initial_state=recurrent_state,
-            output_final_state=cache is not None,
+            output_final_state=True,
         )
-        all_outputs.append(core_attn_out)
-
-        # If we need to return intermediate recurrent state, we now do it sequentially after the chunked part
-        intermediate_recurrent_states = []
-        num_intermediate_recurrent_states=4
-        for i in range(num_intermediate_recurrent_states):
-            local_attn_out, last_recurrent_state = torch_recurrent_gated_delta_rule(
-                query[:, i : i + 1, ...],
-                key[:, i : i + 1, ...],
-                value[:, i : i + 1, ...],
-                decay=decay[:, i : i + 1, ...],
-                beta=beta[:, i : i + 1, ...],
-                initial_state=last_recurrent_state,
-                output_final_state=True,
-            )
-            # Combine them
-            all_outputs.append(local_attn_out)
-            intermediate_recurrent_states.append(last_recurrent_state)
-
-        # Cat all outputs
-        core_attn_out = torch.cat(all_outputs, dim=1)
-
-        # In case we needed intermediate states, we return them, otherwise the last one is the chunked one
-        last_recurrent_state = (
-            intermediate_recurrent_states
-            if len(intermediate_recurrent_states) > 0
-            else last_recurrent_state
-        )
-
-    # # Update cache
-    # if cache is not None:
-    #     cache.update_recurrent_state(last_recurrent_state, self.layer_idx)
 
     # reshape input data into 2D tensor
-    # core_attn_out = core_attn_out.reshape(-1, self.head_v_dim)
-    # z = z.reshape(-1, self.head_v_dim)
+    core_attn_out = core_attn_out.reshape(-1, config.linear_value_head_dim)
+    z = z.reshape(-1, config.linear_value_head_dim)
     rmsnorm_gated_weights = weights[P+"norm.weight"]
-    core_attn_out = rmsnorm_gated(core_attn_out, rmsnorm_gated_weights , z, eps=1e-6)
+    core_attn_out = rmsnorm_gated(core_attn_out, rmsnorm_gated_weights , z, eps=config.rms_norm_eps)
     core_attn_out = core_attn_out.reshape(batch_size, seq_len, -1)
 
     output = F.linear(core_attn_out,weights[P+"out_proj.weight"])
-    return output, (last_recurrent_state)
+    return output, (conv_state,last_recurrent_state)
 
 
 def in_proj_(x: torch.Tensor, weight: torch.Tensor):
     return F.linear(x, weight)
 
-def conv1d(x: torch.Tensor, weight: torch.Tensor):
-    # [B,C,T] -> [B,T,C]
+def conv1d(x: torch.Tensor, weight: torch.Tensor, conv_state=None):
+    # [B,T,C] -> [B,C,T]
     x = x.transpose(1, 2)
+
+    if conv_state is None:
+        conv_state = x.new_zeros(x.shape[0], x.shape[1], weight.shape[-1] - 1)  # [B, C, K-1], K:Kernel size
+
+    x = torch.cat([conv_state,x], dim=-1)
     output = F.silu(F.conv1d(x,weight,groups=x.shape[1])) # one kernel per channel
-    return output.transpose(1,2)
+
+    # output, new conv_state
+    return output.transpose(1,2), x[:,:,-(weight.shape[-1] - 1):]
 
 def torch_chunk_gated_delta_rule(
     query: torch.Tensor,
@@ -187,8 +165,6 @@ def torch_chunk_gated_delta_rule(
     pairwise_decay = pairwise_decay.masked_fill(strictly_upper_mask, float("-inf"))
     pairwise_decay = pairwise_decay.exp()  # with the exp, we exit log space, so we can apply this decay to the states
 
-    k_beta = beta*key
-    v_beta = beta*value
     # lhs of the system
     ut_system = (k_beta @ key.transpose(-1, -2)) * pairwise_decay
     decayed_k_beta = k_beta * cum_decay.exp().unsqueeze(-1)
@@ -203,6 +179,7 @@ def torch_chunk_gated_delta_rule(
 
     recurrent_state_shape = (batch_size, num_v_heads, k_head_dim, v_head_dim)
     if initial_state is None:
+        # [Batch_size, num_v_heads, k_head_dim, v_head_dim]
         last_recurrent_state = torch.zeros(recurrent_state_shape, dtype=new_values.dtype, device=new_values.device)
     else:
         # [B, H, d_k, d_v]
@@ -228,11 +205,10 @@ def torch_chunk_gated_delta_rule(
     # Discard the final state if not requested
     last_recurrent_state = None if not output_final_state else last_recurrent_state
     core_attn_out = core_attn_out[:, :, :sequence_length]
-    # Convert back to the original shape [batch_size, sequence_length, num_v_heads, v_head_dim] and dtype
-    core_attn_out = core_attn_out.transpose(1, 2).to(query.dtype, memory_format=torch.contiguous_format)
-
     # [B, H, N, C, d_v] → [B, H, N·C, d_v] → [B, H, T, d_v]
     core_attn_out = core_attn_out.reshape(batch_size, num_v_heads, -1, v_head_dim)[:, :, :sequence_length]
+    # Convert back to the original shape [batch_size, sequence_length, num_v_heads, v_head_dim] and dtype
+    core_attn_out = core_attn_out.transpose(1, 2).to(query.dtype, memory_format=torch.contiguous_format)
 
     return core_attn_out, last_recurrent_state
 
@@ -255,10 +231,12 @@ def torch_recurrent_gated_delta_rule(
     num_v_heads, v_head_dim = value.shape[-2:]
 
     if num_v_heads != num_k_heads:
-        query, key = query.repeat_interleave(2, dim=2), key.repeat_interleave(2, dim=2)
+        query, key = query.repeat_interleave(num_v_heads//num_k_heads, dim=2), key.repeat_interleave(num_v_heads//num_k_heads, dim=2)
 
     # Make sure all tensors are fp32 and reshape them to [batch_size, num_*_heads, seqlen, ...]
     query, key, value, beta, decay = [
+        # [batch_size, num_heads, seq_len, head_dim]
+        # beta and decay [B,H,T]
         x.transpose(1, 2).to(torch.float32, memory_format=torch.contiguous_format)
         for x in (query, key, value, beta, decay)
     ]
@@ -277,11 +255,23 @@ def torch_recurrent_gated_delta_rule(
     core_attn_out = torch.zeros_like(value)
 
     for i in range(sequence_length):
+        # [B,H,d_k] for q_t,k_t and [B,H,d_v] for v_t
         q_t, k_t, v_t = query[:, :, i], key[:, :, i], value[:, :, i]
-        decay_t = decay[:, :, i].exp()
-        # induction formula
-        last_recurrent_state = decay_t*last_recurrent_state*(1-beta[:,:,i]*(k_t@k_t)) + beta[:,:,i]*v_t@k_t
+        # decay_t is [B,H] ; decay_t[:,:,None,None] is [B,H,1,1]
+        # last_recurrent_state is [B,H,d_k,d_v]
+        # S is [B,H,d_k,d_v]
+        # sum(-2) means scalar product
+        S = last_recurrent_state * decay[:, :, i].exp()[..., None, None]
+        # k_t[..., None] is [B, H, d_k, 1]
+        # S*k_t[..., None] is [B, H, d_k, d_v]
+        # delta is [B, H, d_v] because v_t is [B, H, d_v]
+        delta = beta[:, :, i, None] * (v_t - (S * k_t[..., None]).sum(-2))
+        # k_t[..., None] is [B, H, d_k, 1] delta[..., None, :] is [B, H, 1, d_v]
+        # last_recurrent_state is [B, H, d_k, d_v]
+        last_recurrent_state = S + k_t[..., None] * delta[..., None, :]
         # And use it to compute the attention output for the current token
+        # core_attn_out[:, :, i] is [B, H, d_v]
+        # q_t.unsqueeze(-1) is [B, H, d_k, 1]
         core_attn_out[:, :, i] = (last_recurrent_state * q_t.unsqueeze(-1)).sum(dim=-2)
 
     last_recurrent_state = None if not output_final_state else last_recurrent_state
