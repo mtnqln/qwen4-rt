@@ -50,7 +50,6 @@ def gated_deltanet(x: torch.Tensor, weights:dict,P:str,config, state=None):
     beta = b.sigmoid()
     decay= -weights[P+"A_log"].float().exp() * F.softplus(a.float() + weights[P+"dt_bias"])
 
-    cache=None
     recurrent_state = last_recurrent_state # Cache
 
     if recurrent_state is not None and seq_len ==1: # decode
@@ -91,18 +90,20 @@ def gated_deltanet(x: torch.Tensor, weights:dict,P:str,config, state=None):
 def in_proj_(x: torch.Tensor, weight: torch.Tensor):
     return F.linear(x, weight)
 
-def conv1d(x: torch.Tensor, weight: torch.Tensor, conv_state=None):
+def conv1d(x: torch.Tensor, weight: torch.Tensor, conv_state=None, dilation:int=1):
+    """Gives back output, new conv_state"""
     # [B,T,C] -> [B,C,T]
     x = x.transpose(1, 2)
 
     if conv_state is None:
-        conv_state = x.new_zeros(x.shape[0], x.shape[1], weight.shape[-1] - 1)  # [B, C, K-1], K:Kernel size
+        conv_state = x.new_zeros(x.shape[0], x.shape[1], (weight.shape[-1] - 1) * dilation)  # [B, C, K-1], K:Kernel size
 
     x = torch.cat([conv_state,x], dim=-1)
-    output = F.silu(F.conv1d(x,weight,groups=x.shape[1])) # one kernel per channel
+    # one kernel per channel with groups=x.shape[1]
+    output = F.silu(F.conv1d(x,weight,groups=x.shape[1], dilation=dilation))
 
     # output, new conv_state
-    return output.transpose(1,2), x[:,:,-(weight.shape[-1] - 1):]
+    return output.transpose(1,2), x[:,:,-(weight.shape[-1] - 1)*dilation:]
 
 def torch_chunk_gated_delta_rule(
     query: torch.Tensor,
