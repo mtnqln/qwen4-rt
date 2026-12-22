@@ -7,7 +7,7 @@ from turboqwen.layers.gdn import conv1d
 from turboqwen.layers.norm import rmsnorm
 
 
-def ple(inputs_ids:torch.Tensor, hidden_states:torch.Tensor, engram_info, weights:dict, P, config, state=None, conv_mask:torch.Tensor|None=None):
+def ple(inputs_ids:torch.Tensor, hidden_states:torch.Tensor, engram_info, weights:dict, P, config, state=None):
     conv_state,cache = state if state else (None,None)
 
     hidden_size = config.hidden_size
