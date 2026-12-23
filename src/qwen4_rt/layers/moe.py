@@ -3,43 +3,66 @@ import torch.nn.functional as F
 from torch import nn
 
 
-class SparseMoeBlock:
-    def __init__(self, weights:dict, p:str, config):
-        self.weights = weights
-        self.config = config
-        self.num_experts:int = config.num_experts
+def sparse_moe_block(x: torch.Tensor, weights: dict, P: str, config):
+    # x is [Batch, seq_len, hidden]
+    shape = x.shape
+    x = x.reshape(-1, shape[-1])
 
-        self.expert_gate = weights[p+"gate.weight"]
-        self.shared_expert_up_proj = weights[p+"shared_expert.up_proj.weight"]
-        self.shared_expert_down_proj = weights[p+"shared_expert.down_proj.weight"]
-        self.shared_expert_gate_proj = weights[p+"shared_expert.gate_proj.weight"]
-        self.shared_expert_gate = weights[p+"shared_expert_gate.weight"]
+    num_experts = config.num_experts
 
-        self.experts_gate_proj = torch.stack([weights[p+f"experts.{e}.gate_proj.weight"] for e in range(self.num_experts)])
-        self.experts_up_proj = torch.stack([weights[p+f"experts.{e}.up_proj.weight"] for e in range(self.num_experts)])
-        self.experts_down_proj = torch.stack([weights[p+f"experts.{e}.down_proj.weight"] for e in range(self.num_experts)])
-        self.experts_gate_up_proj = torch.cat([self.experts_gate_proj, self.experts_up_proj], dim=1)
+    # Shared expert
+    shared_expert_output = moe_shared_expert(
+        x,
+        weights[P+"shared_expert.down_proj.weight"],
+        weights[P+"shared_expert.up_proj.weight"],
+        weights[P+"shared_expert.gate_proj.weight"],
+    )
 
-    def forward(self, inputs):
+    # Router
+    routing_weight, selected_routers = moe_experts_router(
+        x,
+        weight=weights[P+"gate.weight"],
+        top_k=config.num_experts_per_tok,
+        norm_topk_prob=config.norm_topk_prob,
+    )
 
-        shape = inputs.shape
-        inputs = inputs.reshape(-1, shape[-1])      # [1, 16, 2048] -> [16, 2048]
+    # [num_experts, intermediate_size, hidden]
+    experts_gate_proj = torch.stack([
+        weights[P+f"experts.{e}.gate_proj.weight"] for e in range(num_experts)
+    ])
+    experts_up_proj = torch.stack([
+        weights[P+f"experts.{e}.up_proj.weight"] for e in range(num_experts)
+    ])
 
-        shared_expert_output = moe_shared_expert(inputs, self.shared_expert_down_proj, self.shared_expert_up_proj, self.shared_expert_gate_proj)
+    # [num_experts, hidden, intermediate_size]
+    experts_down_proj = torch.stack([
+        weights[P+f"experts.{e}.down_proj.weight"] for e in range(num_experts)
+    ])
 
-        routing_weight, selected_routers = moe_experts_router(inputs,weight=self.expert_gate, top_k=self.config.num_experts_per_tok, norm_topk_prob=self.config.norm_topk_prob)
+    # [num_experts, 2 * intermediate_size, hidden]
+    experts_gate_up_proj = torch.cat(
+        [experts_gate_proj, experts_up_proj], dim=1
+    )
 
-        x = moe_experts(inputs=inputs,
-            gate_up_proj=self.experts_gate_up_proj,
-            down_proj=self.experts_down_proj,
-            top_k_weights=routing_weight,
-            top_k_index=selected_routers,
-            num_experts=self.num_experts)
+    # Routed experts
+    output = moe_experts(
+        inputs=x,
+        gate_up_proj=experts_gate_up_proj,
+        down_proj=experts_down_proj,
+        top_k_weights=routing_weight,
+        top_k_index=selected_routers,
+        num_experts=num_experts,
+    )
 
-        shared_expert_output = shared_expert_gate(inputs, self.shared_expert_gate, shared_expert_output)
-        x  = x + shared_expert_output
-        x = x.reshape(shape)
-        return x
+    # Shared expert gating
+    shared_expert_output = shared_expert_gate(
+        x,
+        weights[P+"shared_expert_gate.weight"],
+        shared_expert_output,
+    )
+
+    output = output + shared_expert_output
+    return output.reshape(shape)
 
 
 def moe_shared_expert(x:torch.Tensor,down_proj:torch.Tensor,up_proj:torch.Tensor,gate_proj:torch.Tensor):
