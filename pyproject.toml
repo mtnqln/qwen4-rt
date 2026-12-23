@@ -1,7 +1,7 @@
 [project]
-name = "turboqwen"
+name = "qwen4-rt"
 version = "0.1.0"
-description = "Very fast Qwen engine"
+description = "Runtime for Qwen4 35b-a3b"
 readme = "README.md"
 authors = [
     { name = "mtnqln", email = "martin.quilichini2@gmail.com" }
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
-turboqwen = "turboqwen:main"
+qwen4-rt = "qwen4_rt:main"
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]

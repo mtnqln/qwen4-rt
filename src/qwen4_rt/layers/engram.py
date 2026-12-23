@@ -3,8 +3,8 @@ import math
 import torch
 import torch.nn.functional as F
 
-from turboqwen.layers.gdn import conv1d
-from turboqwen.layers.norm import rmsnorm
+from qwen4_rt.layers.gdn import conv1d
+from qwen4_rt.layers.norm import rmsnorm
 
 
 def ple(inputs_ids:torch.Tensor, hidden_states:torch.Tensor, engram_info, weights:dict, P, config, state=None):

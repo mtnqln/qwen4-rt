@@ -8,8 +8,8 @@ from torch import nn
 from transformers import AutoConfig
 from transformers.models.qwen4_moe import modeling_qwen4_moe as hf
 
-from turboqwen.layers.engram import engram, ple
-from turboqwen.utils.load_layer import load_engram_table, load_layer
+from qwen4_rt.layers.engram import engram, ple
+from qwen4_rt.utils.load_layer import load_engram_table, load_layer
 
 MODEL_DIR = f"{os.getcwd()}/qwen/qwen4-35b-a3b-fp8"
 P = "model.language_model.layers.1.ple."  # ple_layer_ids = [2] (1-based) -> layer index 1

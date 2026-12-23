@@ -4,7 +4,7 @@ import torch
 import torch.nn.functional as F
 from transformers.utils.import_utils import is_torchdynamo_exporting
 
-from turboqwen.layers.norm import rmsnorm_gated
+from qwen4_rt.layers.norm import rmsnorm_gated
 
 
 def gated_deltanet(x: torch.Tensor, weights:dict,P:str,config, state=None):

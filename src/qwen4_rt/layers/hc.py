@@ -1,7 +1,7 @@
 import torch
 import torch.nn.functional as F
 
-from turboqwen.layers.norm import rmsnorm
+from qwen4_rt.layers.norm import rmsnorm
 
 
 def hyper_connections(hyper_input:torch.Tensor, weights:dict, block_inject_weight:torch.Tensor|None, P:str, config):

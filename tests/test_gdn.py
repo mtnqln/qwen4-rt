@@ -7,9 +7,9 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import (
     Qwen4MoeTextRMSNormGated,
 )
 
-from turboqwen.layers.gdn import gated_deltanet
-from turboqwen.layers.norm import rmsnorm_gated
-from turboqwen.utils.load_layer import load_layer
+from qwen4_rt.layers.gdn import gated_deltanet
+from qwen4_rt.layers.norm import rmsnorm_gated
+from qwen4_rt.utils.load_layer import load_layer
 
 MODEL_DIR = f"{os.getcwd()}/qwen/qwen4-35b-a3b-fp8"
 P = "model.language_model.layers.0.linear_attn."  # layer 0 = linear_attention

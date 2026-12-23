@@ -1,4 +1,4 @@
-from turboqwen.utils.load_layer import load_config
+from qwen4_rt.utils.load_layer import load_config
 
 
 class Qwen4:

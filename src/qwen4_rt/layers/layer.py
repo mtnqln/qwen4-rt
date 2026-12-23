@@ -1,8 +1,8 @@
 import torch
 
-from turboqwen.layers.engram import ple
-from turboqwen.layers.gdn import gated_deltanet
-from turboqwen.layers.hc import hyper_connections
+from qwen4_rt.layers.engram import ple
+from qwen4_rt.layers.gdn import gated_deltanet
+from qwen4_rt.layers.hc import hyper_connections
 
 
 def decoder_layer(hidden_states:torch.Tensor,layer):

@@ -4,8 +4,8 @@ import torch
 from transformers import AutoConfig
 from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextGatedResidual
 
-from turboqwen.layers.hc import hyper_connections
-from turboqwen.utils.load_layer import load_layer
+from qwen4_rt.layers.hc import hyper_connections
+from qwen4_rt.utils.load_layer import load_layer
 
 MODEL_DIR = f"{os.getcwd()}/qwen/qwen4-35b-a3b-fp8"
 P = "model.language_model.layers.0.attn_hyper_connection."

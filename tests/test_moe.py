@@ -6,8 +6,8 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import (
     Qwen4MoeTextSparseMoeBlock,
 )
 
-from turboqwen.layers.moe import SparseMoeBlock
-from turboqwen.utils.load_layer import load_layer
+from qwen4_rt.layers.moe import SparseMoeBlock
+from qwen4_rt.utils.load_layer import load_layer
 
 MODEL_DIR = f"{os.getcwd()}/qwen/qwen4-35b-a3b-fp8"
 print(MODEL_DIR)
