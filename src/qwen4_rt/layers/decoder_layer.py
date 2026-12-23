@@ -10,7 +10,7 @@ from qwen4_rt.layers.qsa import qwen_sparse_attention
 def decoder_layer(hidden_states:torch.Tensor, position_embeddings:tuple, weights:dict, P:str, layer_idx:int, state:dict, config, engram_info:tuple|None=None, input_ids: torch.Tensor|None=None):
     # PLE
     if layer_idx == 1 and engram_info is not None and input_ids is not None:
-        output,(conv_state_ple,cache_ple) = ple(inputs_ids=input_ids,hidden_states=hidden_states,engram_info=engram_info,weights=weights,P=P+"ple_embedding.ngram_embedding.",config=config,state=state["ple"])
+        output,(conv_state_ple,cache_ple) = ple(inputs_ids=input_ids,hidden_states=hidden_states,engram_info=engram_info,weights=weights,P=P+"ple.",config=config,state=state["ple"])
         state["ple"] = (conv_state_ple,cache_ple)
         hidden_states = hidden_states + output
 
